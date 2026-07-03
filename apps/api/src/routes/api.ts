@@ -232,6 +232,12 @@ const apiEndpoints = [
     auth: true,
     description: 'List action logs with filtering',
   },
+  {
+    method: 'GET',
+    path: '/api/actions/unified',
+    auth: true,
+    description: 'Unified merged log from IG + Twitter with consistent schema',
+  },
   { method: 'GET', path: '/api/actions/summary', auth: true, description: 'Get action summary' },
   {
     method: 'GET',
@@ -1235,6 +1241,47 @@ router.get('/actions', async (req: Request, res: Response) => {
   } catch (error) {
     logger.error('Actions listing error:', error);
     return res.status(500).json({ error: 'Failed to load action logs' });
+  }
+});
+
+// Unified action log endpoint — merged IG + Twitter actions with consistent JSON schema
+router.get('/actions/unified', async (req: Request, res: Response) => {
+  try {
+    // Parse pagination params
+    const rawLimit = Number(req.query.limit);
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? rawLimit : 20;
+    const rawOffset = Number(req.query.offset);
+    const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
+
+    const account = typeof req.query.account === 'string' ? req.query.account : undefined;
+    const sort = req.query.sort === 'asc' ? 'asc' : 'desc';
+
+    // Fetch action logs (IG + Twitter already merged by listActionLogs)
+    const result = await listActionLogs({ limit, offset, account, sort });
+
+    // Map to unified consistent schema
+    const unified = result.actions
+      .filter((action) => action.platform === 'instagram' || action.platform === 'twitter')
+      .map((action) => ({
+        platform: action.platform,
+        action: action.action,
+        timestamp: action.createdAt,
+        status: action.status,
+        metadata: {
+          account: action.account,
+          username: action.username,
+          error: action.error,
+          ...(action.details || {}),
+        },
+      }));
+
+    return res.status(200).json({
+      actions: unified,
+      pagination: result.pagination,
+    });
+  } catch (error) {
+    logger.error('Unified actions listing error:', error);
+    return res.status(500).json({ error: 'Failed to load unified action logs' });
   }
 });
 

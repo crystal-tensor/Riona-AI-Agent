@@ -26,7 +26,40 @@ jest.mock('../client/Instagram', () => ({
 jest.mock('../services/actionLog', () => ({
   logAction: jest.fn().mockResolvedValue(undefined),
   getActionSummary: jest.fn().mockResolvedValue({}),
-  listActionLogs: jest.fn().mockResolvedValue([]),
+  listActionLogs: jest.fn().mockResolvedValue({
+    actions: [
+      {
+        id: '1',
+        platform: 'instagram',
+        action: 'login',
+        account: 'default',
+        username: 'testuser',
+        status: 'success',
+        createdAt: '2026-07-03T00:00:00.000Z',
+        details: { browser: 'chromium' },
+      },
+      {
+        id: '2',
+        platform: 'twitter',
+        action: 'post-tweet',
+        account: 'default',
+        username: 'testuser',
+        status: 'success',
+        createdAt: '2026-07-03T01:00:00.000Z',
+        details: { tweetId: '123' },
+      },
+      {
+        id: '3',
+        platform: 'instagram',
+        action: 'interact',
+        account: 'default',
+        status: 'error',
+        error: 'Rate limited',
+        createdAt: '2026-07-03T02:00:00.000Z',
+      },
+    ],
+    pagination: { total: 3, limit: 20, offset: 0, hasMore: false },
+  }),
 }));
 
 jest.mock('../services/metrics', () => ({
@@ -153,6 +186,48 @@ describe('API routes', () => {
       expect(res.status).toBe(200);
       expect(res.body.username).toBe('testuser');
       expect(res.body.account).toBe('default');
+    });
+
+    test('GET /api/actions/unified requires authentication', async () => {
+      const res = await request(app).get('/api/actions/unified');
+      expect(res.status).toBe(401);
+    });
+
+    test('GET /api/actions/unified returns merged IG + Twitter actions with consistent schema', async () => {
+      const res = await request(app).get('/api/actions/unified').set('Cookie', `token=${token}`);
+      expect(res.status).toBe(200);
+      expect(res.body.actions).toBeInstanceOf(Array);
+      expect(res.body.pagination).toBeDefined();
+      expect(res.body.pagination.total).toBe(3);
+
+      // Each action must have the unified schema
+      for (const action of res.body.actions) {
+        expect(action).toHaveProperty('platform');
+        expect(action).toHaveProperty('action');
+        expect(action).toHaveProperty('timestamp');
+        expect(action).toHaveProperty('status');
+        expect(action).toHaveProperty('metadata');
+        expect(['instagram', 'twitter']).toContain(action.platform);
+      }
+
+      // IG action
+      const igAction = res.body.actions.find((a: any) => a.platform === 'instagram');
+      expect(igAction).toBeDefined();
+      expect(igAction.metadata.account).toBe('default');
+
+      // Twitter action
+      const twAction = res.body.actions.find((a: any) => a.platform === 'twitter');
+      expect(twAction).toBeDefined();
+      expect(twAction.metadata.tweetId).toBe('123');
+    });
+
+    test('GET /api/actions/unified supports pagination', async () => {
+      const res = await request(app)
+        .get('/api/actions/unified?limit=2&offset=0')
+        .set('Cookie', `token=${token}`);
+      expect(res.status).toBe(200);
+      expect(res.body.pagination.limit).toBe(2);
+      expect(res.body.pagination.offset).toBe(0);
     });
   });
 });
